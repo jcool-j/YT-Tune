@@ -29,7 +29,17 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 
 class MainActivity : ComponentActivity() {
-    private lateinit var webView: WebView
+    private lateinit var webView: PlayerView
+    private lateinit var saver: MediaSaver
+    private lateinit var banner: TextView
+    private val origins = setOf("https://youtube.com", "https://www.youtube.com",
+        "https://m.youtube.com", "https://music.youtube.com")
+    private var playing = false
+    private var serviceStarted = false
+    private var hasVideo = false
+    private var aspect = android.util.Rational(16, 9)
+    private val controls: (String) -> Unit = { command -> control(command) }
+    private val service by lazy { android.content.Intent(this, PlaybackService::class.java) }
     private lateinit var progress: ProgressBar
     private lateinit var backButton: ImageButton
     private lateinit var toolbar: LinearLayout
@@ -67,7 +77,9 @@ class MainActivity : ComponentActivity() {
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
-        root.addView(Credits.banner(this))
+        saver = MediaSaver(this)
+        banner = Credits.banner(this)
+        root.addView(banner)
         toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -93,6 +105,13 @@ class MainActivity : ComponentActivity() {
         val about = toolbarButton(R.drawable.ic_about, R.string.about) { showAbout() }
         toolbar.addView(backButton, LinearLayout.LayoutParams(dp(48), dp(48)))
         toolbar.addView(title, LinearLayout.LayoutParams(0, dp(48), 1f))
+        toolbar.addView(toolbarButton(R.drawable.ic_download, R.string.download_media) {
+            if (ready()) webView.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('ytu:command',{detail:'download'}))", null)
+        }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        toolbar.addView(toolbarButton(R.drawable.ic_pip, R.string.floating) {
+            if (!enterFloating()) Toast.makeText(this, R.string.pip_hint, Toast.LENGTH_LONG).show()
+        }, LinearLayout.LayoutParams(dp(48), dp(48)))
         toolbar.addView(reloadButton, LinearLayout.LayoutParams(dp(48), dp(48)))
         toolbar.addView(about, LinearLayout.LayoutParams(dp(48), dp(48)))
         root.addView(toolbar)
@@ -107,7 +126,7 @@ class MainActivity : ComponentActivity() {
         ))
 
         webContainer = FrameLayout(this)
-        webView = WebView(this)
+        webView = PlayerView(this)
         webContainer.addView(webView, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
@@ -146,7 +165,7 @@ class MainActivity : ComponentActivity() {
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
-            mediaPlaybackRequiresUserGesture = false
+            mediaPlaybackRequiresUserGesture = true
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
             allowFileAccess = false
@@ -167,6 +186,8 @@ class MainActivity : ComponentActivity() {
             }
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                 if (rendererLost || view !== webView) return
+                stopMedia()
+                saver.cancel()
                 if (!UrlPolicy.page(url)) {
                     view.stopLoading()
                     showFailure(R.string.blocked)
@@ -192,6 +213,8 @@ class MainActivity : ComponentActivity() {
             }
             override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
                 if (view === webView && !rendererLost) {
+                    saver.cancel()
+                    stopMedia()
                     rendererLost = true
                     customViewCallback = null
                     hideCustomView()
@@ -237,13 +260,103 @@ class MainActivity : ComponentActivity() {
         }
 
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            WebViewCompat.addDocumentStartJavaScript(
-                webView, youtubeScript,
-                setOf("https://youtube.com", "https://www.youtube.com", "https://m.youtube.com", "https://music.youtube.com")
-            )
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                WebViewCompat.addWebMessageListener(webView, "TunePort", origins) { view, msg, origin, main, reply ->
+                    if (!main || view !== webView || !ready() || msg.type != androidx.webkit.WebMessageCompat.TYPE_STRING ||
+                        !trusted(origin) || origin.host != Uri.parse(view.url ?: "").host) return@addWebMessageListener
+                    val text = msg.data ?: return@addWebMessageListener
+                    if (text.length > 65700) return@addWebMessageListener
+                    if (text.startsWith("media|")) media(text)
+                    else saver.handle(text, reply, lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+                        && !isInPictureInPictureMode)
+                }
+                val adapter = assets.open("native.js").bufferedReader().use { it.readText() }
+                // Both upstream save sites are async functions. Wait for the native file commit
+                // before upstream marks a download complete. Keep the vendored source intact.
+                val adapted = youtubeScript
+                    .replace("saveFile(parts, name, mime);",
+                        "await window.tuneSave(new Blob(parts,{type:mime}),name,abort.signal);")
+                    .replace("saveFile(parts, safeName(busy.meta.title || id) + ext, mime);",
+                        "await window.tuneSave(new Blob(parts,{type:mime}),safeName(busy.meta.title || id)+ext,busy.abort?.signal);")
+                WebViewCompat.addDocumentStartJavaScript(webView, adapter + "\n" + adapted, origins)
+            } else {
+                WebViewCompat.addDocumentStartJavaScript(webView, youtubeScript, origins)
+                Toast.makeText(this, R.string.unsupported, Toast.LENGTH_LONG).show()
+            }
         } else {
             Toast.makeText(this, R.string.unsupported, Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun ready() = !rendererLost && !isFinishing && !isDestroyed && !pageFailed
+
+    private fun trusted(uri: Uri) = uri.scheme == "https" && uri.port in listOf(-1,443) &&
+        uri.userInfo == null && "https://" + uri.host in origins
+
+    private fun control(command: String) {
+        if (ready() && trusted(Uri.parse(webView.url ?: "")))
+            webView.evaluateJavascript("window.tuneControl?.('$command')", null)
+    }
+
+    private fun media(text: String) {
+        if (text.length > 48) return
+        val f = text.split('|')
+        if (f.size != 4 || f[1] !in listOf("play","pause","end")) return
+        val width = f[2].toIntOrNull() ?: return
+        val height = f[3].toIntOrNull() ?: return
+        if (width !in 0..16384 || height !in 0..16384) return
+        hasVideo = width > 0 && height > 0
+        if (hasVideo) aspect = android.util.Rational((width * 1000 / height).coerceIn(500,2000),1000)
+        if (f[1] == "end") { stopMedia(); return }
+        playing = f[1] == "play"
+        if (!playing && !serviceStarted) return
+        if (!serviceStarted && !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return
+        PlaybackService.control = controls
+        runCatching {
+            val intent = android.content.Intent(service).setAction(if (playing) "playing" else "paused")
+            if (!serviceStarted) startForegroundService(intent) else startService(intent)
+            serviceStarted = true
+        }.onFailure {
+            serviceStarted = false
+            Toast.makeText(this, R.string.background_error, Toast.LENGTH_LONG).show()
+        }
+        webView.keepPlaying = playing && serviceStarted
+    }
+
+    private fun stopMedia() {
+        if (!rendererLost) webView.keepPlaying = false
+        playing = false
+        hasVideo = false
+        if (PlaybackService.control === controls) {
+            PlaybackService.control = null
+            stopService(service)
+        }
+        serviceStarted = false
+    }
+
+    private fun enterFloating(): Boolean {
+        if (!ready() || !playing || !hasVideo || isInPictureInPictureMode ||
+            !packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) return false
+        return runCatching {
+            enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(aspect).build())
+        }.getOrDefault(false)
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (customView != null) enterFloating()
+    }
+
+    override fun onPictureInPictureModeChanged(active: Boolean, config: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(active, config)
+        toolbar.visibility = if (active || customView != null) View.GONE else View.VISIBLE
+        banner.textSize = if (active) 12f else 16f
+        control(if (active && customView == null) "float" else "restore")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (this::webView.isInitialized) control("status")
     }
 
     private fun handleDownload(url: String?, disposition: String?, mime: String?) {
@@ -274,7 +387,8 @@ class MainActivity : ComponentActivity() {
         customView = null
         customViewCallback = null
         webContainer.removeView(view)
-        toolbar.visibility = View.VISIBLE
+        toolbar.visibility = if (isInPictureInPictureMode) View.GONE else View.VISIBLE
+        if (isInPictureInPictureMode) control("float")
         window.decorView.systemUiVisibility = previousSystemUiVisibility
         updateProgressVisibility()
         callback?.onCustomViewHidden()
@@ -342,6 +456,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showFailure(message: Int) {
+        saver.cancel()
+        stopMedia()
         pageFailed = true
         pageLoading = false
         hideCustomView()
@@ -357,6 +473,8 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
     }
     override fun onDestroy() {
+        saver.close()
+        stopMedia()
         splash?.removeCallbacks(dismissCredit)
         hideCustomView()
         if (this::webView.isInitialized && !rendererLost) {

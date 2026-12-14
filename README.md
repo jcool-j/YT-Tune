@@ -33,9 +33,9 @@ YT Tune is an Android application built around the **Android System WebView alre
 | Navigation | HTTPS allowlist for YouTube and selected Google sign-in hosts |
 | Media | Basic WebView media playback and fullscreen custom-view handling |
 | Downloads | Confirmed HTTPS downloads from approved media hosts via DownloadManager on Android 10+, without forwarded cookies |
-| Blob/data downloads | Not implemented |
-| Background playback | Not implemented / not validated |
-| Picture-in-Picture | Not implemented |
+| Blob/data downloads | MP4, M4A, MP3 and WebM via user-confirmed chunked saves |
+| Background playback | Media foreground service and notification controls, device validation pending |
+| Picture-in-Picture | Toolbar button or Home from fullscreen when playing on supported devices |
 | Sign-in | Needs real-device validation; embedded WebView OAuth restrictions may apply |
 | Settings UI | Not implemented |
 | Automated tests | Run gradle testDebugUnitTest for navigation and download policy tests |

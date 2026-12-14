@@ -62,14 +62,14 @@ This roadmap is the source of truth for project sequencing. Tasks are ordered by
 - [ ] Handle lifecycle interruptions (incoming call, app switch, screen lock).
 
 ### 2.2 Background playback
-- [ ] Investigate WebView media-session behavior and Android background execution requirements.
+- [~] Investigate WebView media-session behavior and Android background execution requirements.
 - [ ] Design a compliant media-session/foreground-service integration only if WebView's built-in behavior is insufficient.
-- [ ] Implement notification controls and audio-focus handling if required.
+- [~] Implement notification controls and audio-focus handling if required.
 - [ ] Test screen-off, app switch, audio focus loss, Bluetooth headset controls, and process recreation.
 
 ### 2.3 Picture-in-Picture
-- [ ] Check platform/API requirements and YouTube/WebView compatibility.
-- [ ] Add PiP only after verifying lifecycle and playback callbacks.
+- [~] Check platform/API requirements and YouTube/WebView compatibility.
+- [~] Add PiP only after verifying lifecycle and playback callbacks.
 - [ ] Test entry/exit, aspect ratio, controls, and behavior on Android 13.
 
 **Exit criteria:** media behavior is stable across lifecycle transitions; no claim of background playback or PiP until tested on-device.
@@ -82,11 +82,11 @@ This roadmap is the source of truth for project sequencing. Tasks are ordered by
 - [x] Ensure download URLs and headers cannot be abused to leak session cookies to untrusted hosts.
 
 ### 3.2 Blob/data downloads
-- [ ] Trace the upstream download code path and message payload requirements.
-- [ ] Implement origin-scoped AndroidX WebKit messaging (not unrestricted JavascriptInterface).
-- [ ] Validate source origin, main-frame status, message schema, payload size, MIME type, and filename.
-- [ ] Transfer data in bounded chunks or another memory-safe streaming design; do not base64-copy arbitrarily large files into one JS message.
-- [ ] Write through MediaStore / supported Android storage APIs and report progress/errors to the UI.
+- [x] Trace the upstream download code path and message payload requirements.
+- [x] Implement origin-scoped AndroidX WebKit messaging (not unrestricted JavascriptInterface).
+- [~] Validate source origin, main-frame status, message schema, payload size, MIME type, and filename.
+- [x] Transfer data in bounded chunks or another memory-safe streaming design; do not base64-copy arbitrarily large files into one JS message.
+- [~] Write through MediaStore / supported Android storage APIs and report progress/errors to the UI.
 - [ ] Test large files, cancellation, low storage, malformed messages, and hostile cross-origin frames.
 
 **Exit criteria:** both ordinary and Blob download flows work without exposing general native file access to remote content.

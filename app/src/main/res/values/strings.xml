@@ -17,4 +17,13 @@
     <string name="confirm_download">Save %1$s to Downloads?</string>
     <string name="started">Download started</string>
     <string name="developer" translatable="false">הבריסקער רב ממתמחים טופ</string>
+    <string name="pause_media">Pause</string>
+    <string name="play_media">Play</string>
+    <string name="stop_media">Stop</string>
+    <string name="floating">Floating window</string>
+    <string name="pip_hint">Play a video first and allow picture-in-picture in Android settings.</string>
+    <string name="download_media">Download audio or video</string>
+    <string name="saved">Saved %1$s</string>
+    <string name="save_failed">Could not save the file. Check free space and try again.</string>
+    <string name="background_error">Unable to start background playback.</string>
 </resources>
