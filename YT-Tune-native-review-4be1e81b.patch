@@ -1,0 +1,398 @@
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 8ccda2cc4822156aab6243ecdbd003fbf082e967..177ad40570630d8abf0c097ad5b30de8d7a3d85e 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -6,5 +6,6 @@
+         android:allowBackup="false"
+         android:usesCleartextTraffic="false"
+-        android:label="YT Tune"
++        android:label="@string/app_name"
++        android:icon="@drawable/ic_launcher"
+         android:theme="@style/AppTheme"
+         android:supportsRtl="true">
+diff --git a/app/src/main/java/com/hasharferyf/yttune/MainActivity.kt b/app/src/main/java/com/hasharferyf/yttune/MainActivity.kt
+index 989abf61dc1eae4209ec4a655dcc6cc799fe6d76..072720c895ad960a3ba139eeb211bed9d9be02d4 100644
+--- a/app/src/main/java/com/hasharferyf/yttune/MainActivity.kt
++++ b/app/src/main/java/com/hasharferyf/yttune/MainActivity.kt
+@@ -2,4 +2,5 @@ package com.hasharferyf.yttune
+ 
+ import android.annotation.SuppressLint
++import android.app.AlertDialog
+ import android.app.DownloadManager
+ import android.content.Context
+@@ -14,4 +15,5 @@ import android.webkit.DownloadListener
+ import android.webkit.URLUtil
+ import android.webkit.WebChromeClient
++import android.webkit.WebResourceError
+ import android.webkit.WebResourceRequest
+ import android.webkit.WebView
+@@ -22,4 +24,5 @@ import android.widget.LinearLayout
+ import android.widget.ProgressBar
+ import android.widget.TextView
++import android.widget.ImageButton
+ import android.widget.Toast
+ import androidx.activity.ComponentActivity
+@@ -31,7 +34,16 @@ class MainActivity : ComponentActivity() {
+     private lateinit var webView: WebView
+     private lateinit var progress: ProgressBar
+-    private lateinit var backButton: Button
++    private lateinit var backButton: ImageButton
+     private lateinit var toolbar: LinearLayout
+     private lateinit var webContainer: FrameLayout
++    private lateinit var startupCredit: TextView
++    private lateinit var failurePanel: LinearLayout
++    private lateinit var failureMessage: TextView
++    private lateinit var reloadButton: ImageButton
++    private var rendererLost = false
++    private var pageFailed = false
++    private var pageLoading = false
++    private var previousSystemUiVisibility = 0
++    private val dismissCredit = Runnable { startupCredit.visibility = View.GONE }
+     private var customView: View? = null
+     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+@@ -54,17 +66,19 @@ class MainActivity : ComponentActivity() {
+         }
+ 
+-        // Required by the upstream license: keep this attribution visible in the app UI.
+-        val attribution = TextView(this).apply {
+-            text = "Based on software by tsoolgee — github.com/tsoolgee"
++        startupCredit = TextView(this).apply {
++            setText(R.string.upstream_credit)
+             textSize = 13f
++            textDirection = View.TEXT_DIRECTION_LTR
+             setTextColor(0xFFFFFFFF.toInt())
+             setBackgroundColor(0xFF7A001B.toInt())
+             gravity = Gravity.CENTER
+-            setPadding(dp(8), dp(7), dp(8), dp(7))
+-            contentDescription = "Third-party software attribution"
++            setPadding(dp(12), dp(8), dp(12), dp(8))
++            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
++            visibility = if (savedInstanceState == null) View.VISIBLE else View.GONE
+         }
+-        root.addView(attribution, LinearLayout.LayoutParams(
++        root.addView(startupCredit, LinearLayout.LayoutParams(
+             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+         ))
++        if (savedInstanceState == null) startupCredit.postDelayed(dismissCredit, 4_000L)
+ 
+         toolbar = LinearLayout(this).apply {
+@@ -74,26 +88,25 @@ class MainActivity : ComponentActivity() {
+             setBackgroundColor(0xFF202020.toInt())
+         }
+-        backButton = Button(this).apply {
+-            text = "‹"
+-            textSize = 24f
+-            isAllCaps = false
+-            setOnClickListener { if (webView.canGoBack()) webView.goBack() }
+-        }
++        backButton = toolbarButton(R.drawable.ic_back, R.string.back) {
++            if (!rendererLost && webView.canGoBack()) webView.goBack()
++        }.apply { isEnabled = false }
+         val title = TextView(this).apply {
+-            text = "YT Tune"
++            setText(R.string.app_name)
+             textSize = 18f
++            maxLines = 1
++            ellipsize = android.text.TextUtils.TruncateAt.END
++            textDirection = View.TEXT_DIRECTION_LTR
+             setTextColor(0xFFFFFFFF.toInt())
+             gravity = Gravity.CENTER_VERTICAL
+-            setPadding(dp(8), 0, 0, 0)
++            setPaddingRelative(dp(8), 0, dp(4), 0)
+         }
+-        val reload = Button(this).apply {
+-            text = "↻"
+-            textSize = 22f
+-            isAllCaps = false
+-            setOnClickListener { webView.reload() }
++        reloadButton = toolbarButton(R.drawable.ic_reload, R.string.reload) {
++            if (!rendererLost) webView.reload()
+         }
++        val about = toolbarButton(R.drawable.ic_about, R.string.about) { showAbout() }
+         toolbar.addView(backButton, LinearLayout.LayoutParams(dp(48), dp(48)))
+         toolbar.addView(title, LinearLayout.LayoutParams(0, dp(48), 1f))
+-        toolbar.addView(reload, LinearLayout.LayoutParams(dp(48), dp(48)))
++        toolbar.addView(reloadButton, LinearLayout.LayoutParams(dp(48), dp(48)))
++        toolbar.addView(about, LinearLayout.LayoutParams(dp(48), dp(48)))
+         root.addView(toolbar)
+ 
+@@ -101,4 +114,5 @@ class MainActivity : ComponentActivity() {
+             max = 100
+             progress = 0
++            visibility = View.GONE
+         }
+         root.addView(progress, LinearLayout.LayoutParams(
+@@ -111,4 +125,8 @@ class MainActivity : ComponentActivity() {
+             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+         ))
++        failurePanel = makeFailurePanel()
++        webContainer.addView(failurePanel, FrameLayout.LayoutParams(
++            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
++        ))
+         root.addView(webContainer, LinearLayout.LayoutParams(
+             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+@@ -120,10 +138,11 @@ class MainActivity : ComponentActivity() {
+             override fun handleOnBackPressed() {
+                 if (customView != null) hideCustomView()
+-                else if (webView.canGoBack()) webView.goBack()
++                else if (!rendererLost && webView.canGoBack()) webView.goBack()
+                 else finish()
+             }
+         })
+-        if (savedInstanceState == null) webView.loadUrl(startUrl)
+-        else webView.restoreState(savedInstanceState)
++        if (savedInstanceState == null || webView.restoreState(savedInstanceState) == null) {
++            webView.loadUrl(startUrl)
++        }
+     }
+ 
+@@ -157,16 +176,34 @@ class MainActivity : ComponentActivity() {
+             }
+             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+-                progress.visibility = View.VISIBLE
++                if (rendererLost || view !== webView) return
++                pageFailed = false
++                pageLoading = true
++                failurePanel.visibility = View.GONE
+                 progress.progress = 0
++                updateProgressVisibility()
+                 backButton.isEnabled = view.canGoBack()
+             }
+             override fun onPageFinished(view: WebView, url: String) {
+-                progress.visibility = View.GONE
++                if (rendererLost || view !== webView) return
++                pageLoading = false
++                updateProgressVisibility()
+                 backButton.isEnabled = view.canGoBack()
+             }
++            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
++                if (request.isForMainFrame && !rendererLost && view === webView) {
++                    showFailure(R.string.network_failure)
++                }
++            }
+             override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+-                (view.parent as? ViewGroup)?.removeView(view)
+-                view.destroy()
+-                Toast.makeText(this@MainActivity, "YouTube tab crashed. Restart YT Tune.", Toast.LENGTH_LONG).show()
++                if (view === webView && !rendererLost) {
++                    rendererLost = true
++                    customViewCallback = null
++                    hideCustomView()
++                    (view.parent as? ViewGroup)?.removeView(view)
++                    view.destroy()
++                    backButton.isEnabled = false
++                    reloadButton.isEnabled = false
++                    showFailure(R.string.renderer_failure)
++                }
+                 return true
+             }
+@@ -175,9 +212,10 @@ class MainActivity : ComponentActivity() {
+         webView.webChromeClient = object : WebChromeClient() {
+             override fun onProgressChanged(view: WebView, newProgress: Int) {
++                if (rendererLost || view !== webView) return
+                 progress.progress = newProgress
+-                progress.visibility = if (newProgress >= 100) View.GONE else View.VISIBLE
++                updateProgressVisibility()
+             }
+             override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+-                if (customView != null) {
++                if (customView != null || pageFailed || rendererLost) {
+                     callback.onCustomViewHidden()
+                     return
+@@ -185,5 +223,9 @@ class MainActivity : ComponentActivity() {
+                 customView = view
+                 customViewCallback = callback
++                previousSystemUiVisibility = window.decorView.systemUiVisibility
+                 toolbar.visibility = View.GONE
++                startupCredit.visibility = View.GONE
++                startupCredit.removeCallbacks(dismissCredit)
++                updateProgressVisibility()
+                 webContainer.addView(view, FrameLayout.LayoutParams(
+                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+@@ -238,19 +280,101 @@ class MainActivity : ComponentActivity() {
+     private fun hideCustomView() {
+         val view = customView ?: return
+-        webContainer.removeView(view)
++        val callback = customViewCallback
+         customView = null
+-        customViewCallback?.onCustomViewHidden()
+         customViewCallback = null
++        webContainer.removeView(view)
+         toolbar.visibility = View.VISIBLE
+-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
++        window.decorView.systemUiVisibility = previousSystemUiVisibility
++        updateProgressVisibility()
++        callback?.onCustomViewHidden()
++    }
++
++    private fun updateProgressVisibility() {
++        progress.visibility = if (pageLoading && !pageFailed && customView == null && progress.progress < 100) {
++            View.VISIBLE
++        } else View.GONE
++    }
++
++    private fun toolbarButton(icon: Int, label: Int, click: () -> Unit) = ImageButton(this).apply {
++        setImageResource(icon)
++        contentDescription = getString(label)
++        val background = android.util.TypedValue()
++        if (theme.resolveAttribute(android.R.attr.selectableItemBackground, background, true)) {
++            setBackgroundResource(background.resourceId)
++        }
++        setOnClickListener { click() }
++    }
++
++    private fun showAbout() {
++        val credit = TextView(this).apply {
++            setText(R.string.upstream_credit)
++            setTextAppearance(android.R.style.TextAppearance_Material_Title)
++            textDirection = View.TEXT_DIRECTION_LTR
++            setPadding(dp(24), dp(18), dp(24), dp(18))
++        }
++        val scroll = android.widget.ScrollView(this).apply { addView(credit) }
++        AlertDialog.Builder(this)
++            .setTitle(R.string.about_title)
++            .setView(scroll)
++            .setPositiveButton(android.R.string.ok, null)
++            .show()
++    }
++
++    private fun makeFailurePanel(): LinearLayout {
++        failureMessage = TextView(this).apply {
++            setTextAppearance(android.R.style.TextAppearance_Material_Title)
++            setTextColor(0xFFFFFFFF.toInt())
++            gravity = Gravity.CENTER
++            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
++        }
++        val retry = Button(this).apply {
++            setText(R.string.retry)
++            setOnClickListener {
++                if (rendererLost) recreate()
++                else {
++                    pageFailed = false
++                    pageLoading = true
++                    failurePanel.visibility = View.GONE
++                    progress.progress = 0
++                    updateProgressVisibility()
++                    webView.reload()
++                }
++            }
++        }
++        return LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            gravity = Gravity.CENTER
++            setPadding(dp(20), dp(12), dp(20), dp(12))
++            setBackgroundColor(0xFF202020.toInt())
++            isClickable = true
++            visibility = View.GONE
++            addView(failureMessage, LinearLayout.LayoutParams(
++                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
++            ))
++            addView(retry, LinearLayout.LayoutParams(
++                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
++            ).apply { topMargin = dp(12) })
++        }
++    }
++
++    private fun showFailure(message: Int) {
++        pageFailed = true
++        pageLoading = false
++        hideCustomView()
++        updateProgressVisibility()
++        failureMessage.setText(message)
++        failurePanel.visibility = View.VISIBLE
++        failurePanel.bringToFront()
+     }
+ 
+     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+     override fun onSaveInstanceState(outState: Bundle) {
+-        webView.saveState(outState)
++        if (!rendererLost) webView.saveState(outState)
+         super.onSaveInstanceState(outState)
+     }
+     override fun onDestroy() {
+-        if (this::webView.isInitialized) {
++        startupCredit.removeCallbacks(dismissCredit)
++        hideCustomView()
++        if (this::webView.isInitialized && !rendererLost) {
+             (webView.parent as? ViewGroup)?.removeView(webView)
+             webView.destroy()
+diff --git a/app/src/main/res/drawable/ic_about.xml b/app/src/main/res/drawable/ic_about.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..585a5bb2a91d8ff5abbee22fe26f34e1dc120bc9
+--- /dev/null
++++ b/app/src/main/res/drawable/ic_about.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#FFFFFF" android:pathData="M12,2a10,10 0,1 0,0 20a10,10 0,0 0,0 -20zM13,17h-2v-6h2zM13,9h-2V7h2z" android:fillType="evenOdd" />
++</vector>
+diff --git a/app/src/main/res/drawable/ic_back.xml b/app/src/main/res/drawable/ic_back.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..903d1017f127de6c6dc36575bc4a82cb57686d7f
+--- /dev/null
++++ b/app/src/main/res/drawable/ic_back.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:autoMirrored="true" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#FFFFFF" android:pathData="M20,11H7.83l5.59,-5.59L12,4l-8,8 8,8 1.42,-1.41L7.83,13H20z" />
++</vector>
+diff --git a/app/src/main/res/drawable/ic_launcher.xml b/app/src/main/res/drawable/ic_launcher.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..7cda7873b327640dc6e617e1629a5fe258a4a1f9
+--- /dev/null
++++ b/app/src/main/res/drawable/ic_launcher.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="utf-8"?>
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
++    <path android:pathData="M12,2h24a10,10 0,0 1,10 10v24a10,10 0,0 1,-10 10H12A10,10 0,0 1,2 36V12A10,10 0,0 1,12 2z" android:fillColor="#7A001B" />
++    <path android:pathData="M10,24h5l4,-8l5,16l5,-20l4,12h5" android:fillColor="#00000000" android:strokeColor="#FFFFFF" android:strokeWidth="3" android:strokeLineCap="round" android:strokeLineJoin="round" />
++</vector>
+diff --git a/app/src/main/res/drawable/ic_reload.xml b/app/src/main/res/drawable/ic_reload.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..9ec0f6c871ba26ece9f07f2e9182ffd9fbe7bad5
+--- /dev/null
++++ b/app/src/main/res/drawable/ic_reload.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#FFFFFF" android:pathData="M17.65,6.35A8,8 0,1 0,20 12h-2a6,6 0,1 1,-1.76 -4.24L13,11h7V4z" />
++</vector>
+diff --git a/app/src/main/res/values-iw/strings.xml b/app/src/main/res/values-iw/strings.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..efa6c0948a1697efbe79dd4939d4a7f44e60be69
+--- /dev/null
++++ b/app/src/main/res/values-iw/strings.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="app_name">YT Tune</string>
++    <string name="back">חזרה</string>
++    <string name="reload">טעינה מחדש</string>
++    <string name="about">אודות</string>
++    <string name="about_title">אודות YT Tune</string>
++    <string name="network_failure">לא הצלחנו לטעון את הדף. בדקו את החיבור ונסו שוב.</string>
++    <string name="renderer_failure">הדף הפסיק להגיב. פתחו אותו מחדש כדי להמשיך.</string>
++    <string name="retry">נסו שוב</string>
++</resources>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..35ec9307cfba8bc5245923dde76615bcb9fab992
+--- /dev/null
++++ b/app/src/main/res/values/strings.xml
+@@ -0,0 +1,12 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="app_name">YT Tune</string>
++    <string name="back">Back</string>
++    <string name="reload">Reload</string>
++    <string name="about">About</string>
++    <string name="about_title">About YT Tune</string>
++    <string name="network_failure">The page could not load. Check your connection and try again.</string>
++    <string name="renderer_failure">The page stopped responding. Reopen it to continue.</string>
++    <string name="retry">Try again</string>
++    <string name="upstream_credit" translatable="false">Based on software by tsoolgee — https://github.com/tsoolgee</string>
++</resources>
