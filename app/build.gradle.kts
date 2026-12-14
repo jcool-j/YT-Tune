@@ -15,6 +15,8 @@ android {
         versionName = "0.1.0"
     }
 
+    sourceSets.getByName("main").assets.srcDir("../third_party/youtube-premium")
+
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
@@ -35,6 +37,7 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation("androidx.webkit:webkit:1.13.0")
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("androidx.core:core-ktx:1.16.0")

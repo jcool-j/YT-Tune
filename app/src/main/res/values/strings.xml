@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">YT Tune</string>
+    <string name="back">Back</string>
+    <string name="reload">Reload</string>
+    <string name="about">About</string>
+    <string name="about_title">About YT Tune</string>
+    <string name="network_failure">The page could not load. Check your connection and try again.</string>
+    <string name="renderer_failure">The page stopped responding. Reopen it to continue.</string>
+    <string name="retry">Try again</string>
+    <string name="upstream_credit" translatable="false">Based on software by tsoolgee — https://github.com/tsoolgee</string>
+    <string name="extension_author">Extension developer</string>
+    <string name="app_author">Android app by</string>
+    <string name="blocked">Only YouTube and Google sign-in are supported.</string>
+    <string name="unsupported">Update Android System WebView to enable the extension.</string>
+    <string name="unavailable">Download unavailable. Use a direct supported HTTPS link on Android 10 or newer.</string>
+    <string name="confirm_download">Save %1$s to Downloads?</string>
+    <string name="started">Download started</string>
+    <string name="developer" translatable="false">הבריסקער רב ממתמחים טופ</string>
+</resources>

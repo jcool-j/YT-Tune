@@ -26,7 +26,7 @@ This roadmap is the source of truth for project sequencing. Tasks are ordered by
 - [x] Document architecture, constraints, and agent workflow.
 - [ ] Add Gradle Wrapper and pin wrapper distribution/checksum.
 - [ ] Verify CI build from a clean checkout; fix warnings/errors.
-- [ ] Add basic unit/instrumentation test scaffolding where it provides real value.
+- [x] Add basic unit/instrumentation test scaffolding where it provides real value.
 
 **Exit criteria:** clean checkout builds reproducibly in CI; repository instructions and licensing are clear.
 
@@ -34,9 +34,9 @@ This roadmap is the source of truth for project sequencing. Tasks are ordered by
 
 ### 1.1 WebView lifecycle and navigation
 - [~] Preserve WebView state across Activity recreation.
-- [ ] Audit host allowlist and redirect behavior; keep only hosts demonstrably needed by YouTube/sign-in/consent.
+- [~] Audit host allowlist and redirect behavior; keep only hosts demonstrably needed by YouTube/sign-in/consent.
 - [ ] Handle external intents safely (open only explicitly approved schemes/hosts, with user-visible behavior).
-- [ ] Handle renderer crash/recovery without leaving a dead or blank Activity.
+- [x] Handle renderer crash/recovery without leaving a dead or blank Activity.
 - [ ] Verify orientation changes, process recreation, back navigation, and fullscreen exit.
 
 ### 1.2 Upstream script integration
@@ -79,7 +79,7 @@ This roadmap is the source of truth for project sequencing. Tasks are ordered by
 ### 3.1 Regular HTTPS downloads
 - [x] Hand off HTTPS downloads to Android DownloadManager.
 - [ ] Verify cookies, user-agent, filenames, duplicate names, and failure notifications on device.
-- [ ] Ensure download URLs and headers cannot be abused to leak session cookies to untrusted hosts.
+- [x] Ensure download URLs and headers cannot be abused to leak session cookies to untrusted hosts.
 
 ### 3.2 Blob/data downloads
 - [ ] Trace the upstream download code path and message payload requirements.
@@ -97,15 +97,15 @@ This roadmap is the source of truth for project sequencing. Tasks are ordered by
 - [ ] Add a native settings screen only for settings that cannot be configured reliably in the upstream UI.
 - [ ] Persist native preferences using Android DataStore or the smallest suitable platform mechanism; avoid duplicate sources of truth.
 - [ ] Decide how native preferences synchronize with YouTube-origin localStorage.
-- [ ] Add clear error states for unsupported WebView features, network failures, and unavailable downloads.
+- [x] Add clear error states for unsupported WebView features, network failures, and unavailable downloads.
 - [ ] Verify required upstream attribution remains prominent on every screen/window, including settings and dialogs.
 
 **Exit criteria:** users can understand and configure supported behavior without adding unnecessary UI or duplicating upstream functionality.
 
 ## Phase 5 — hardening, QA, and release
 
-- [ ] Add automated tests for host validation, download message validation, and other security-critical pure logic.
-- [ ] Add a documented manual QA checklist for Android 8+ baseline and current Android versions.
+- [~] Add automated tests for host validation, download message validation, and other security-critical pure logic.
+- [x] Add a documented manual QA checklist for Android 8+ baseline and current Android versions.
 - [ ] Test on the target device: Unihertz Jelly Star, Android 13.
 - [ ] Measure APK size and startup/memory overhead; remove unnecessary dependencies/assets.
 - [ ] Review permissions, exported components, cleartext traffic, WebView settings, and release shrinker behavior.

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">YT Tune</string>
+    <string name="back">חזרה</string>
+    <string name="reload">טעינה מחדש</string>
+    <string name="about">אודות</string>
+    <string name="about_title">אודות YT Tune</string>
+    <string name="network_failure">לא הצלחנו לטעון את הדף. בדקו את החיבור ונסו שוב.</string>
+    <string name="renderer_failure">הדף הפסיק להגיב. פתחו אותו מחדש כדי להמשיך.</string>
+    <string name="retry">נסו שוב</string>
+    <string name="extension_author">פיתוח התוסף</string>
+    <string name="app_author">פיתוח האפליקציה</string>
+    <string name="blocked">אפשר לפתוח רק את YouTube ואת מסכי הכניסה של Google.</string>
+    <string name="unsupported">יש לעדכן את Android System WebView להפעלת התוסף.</string>
+    <string name="unavailable">ההורדה אינה זמינה. נדרש קישור HTTPS ישיר ונתמך בגרסת Android 10 ומעלה.</string>
+    <string name="confirm_download">לשמור את %1$s בתיקיית ההורדות?</string>
+    <string name="started">ההורדה החלה</string>
+</resources>

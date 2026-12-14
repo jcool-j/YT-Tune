@@ -1,8 +1,8 @@
 package com.hasharferyf.yttune
 
 import android.annotation.SuppressLint
+import android.app.AlertDialog
 import android.app.DownloadManager
-import android.content.Context
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -10,9 +10,9 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
-import android.webkit.DownloadListener
 import android.webkit.URLUtil
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -21,6 +21,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.ImageButton
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -30,9 +31,21 @@ import androidx.webkit.WebViewFeature
 class MainActivity : ComponentActivity() {
     private lateinit var webView: WebView
     private lateinit var progress: ProgressBar
-    private lateinit var backButton: Button
+    private lateinit var backButton: ImageButton
     private lateinit var toolbar: LinearLayout
     private lateinit var webContainer: FrameLayout
+    private var splash: View? = null
+    private lateinit var failurePanel: LinearLayout
+    private lateinit var failureMessage: TextView
+    private lateinit var reloadButton: ImageButton
+    private var rendererLost = false
+    private var pageFailed = false
+    private var pageLoading = false
+    private var previousSystemUiVisibility = 0
+    private val dismissCredit = Runnable {
+        splash?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        splash = null
+    }
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
 
@@ -40,11 +53,6 @@ class MainActivity : ComponentActivity() {
     private val youtubeScript by lazy {
         assets.open("youtube-premium.js").bufferedReader().use { it.readText() }
     }
-    private val allowedHosts = setOf(
-        "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
-        "accounts.google.com", "consent.google.com", "myaccount.google.com"
-    )
-
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,53 +61,46 @@ class MainActivity : ComponentActivity() {
             setBackgroundColor(0xFF111111.toInt())
         }
 
-        // Required by the upstream license: keep this attribution visible in the app UI.
-        val attribution = TextView(this).apply {
-            text = "Based on software by tsoolgee — github.com/tsoolgee"
-            textSize = 13f
-            setTextColor(0xFFFFFFFF.toInt())
-            setBackgroundColor(0xFF7A001B.toInt())
-            gravity = Gravity.CENTER
-            setPadding(dp(8), dp(7), dp(8), dp(7))
-            contentDescription = "Third-party software attribution"
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or
+                androidx.core.view.WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
         }
-        root.addView(attribution, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
-
+        root.addView(Credits.banner(this))
         toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), 0, dp(8), 0)
             setBackgroundColor(0xFF202020.toInt())
         }
-        backButton = Button(this).apply {
-            text = "‹"
-            textSize = 24f
-            isAllCaps = false
-            setOnClickListener { if (webView.canGoBack()) webView.goBack() }
-        }
+        backButton = toolbarButton(R.drawable.ic_back, R.string.back) {
+            if (!rendererLost && webView.canGoBack()) webView.goBack()
+        }.apply { isEnabled = false }
         val title = TextView(this).apply {
-            text = "YT Tune"
+            setText(R.string.app_name)
             textSize = 18f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            textDirection = View.TEXT_DIRECTION_LTR
             setTextColor(0xFFFFFFFF.toInt())
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), 0, 0, 0)
+            setPaddingRelative(dp(8), 0, dp(4), 0)
         }
-        val reload = Button(this).apply {
-            text = "↻"
-            textSize = 22f
-            isAllCaps = false
-            setOnClickListener { webView.reload() }
+        reloadButton = toolbarButton(R.drawable.ic_reload, R.string.reload) {
+            if (!rendererLost) webView.reload()
         }
+        val about = toolbarButton(R.drawable.ic_about, R.string.about) { showAbout() }
         toolbar.addView(backButton, LinearLayout.LayoutParams(dp(48), dp(48)))
         toolbar.addView(title, LinearLayout.LayoutParams(0, dp(48), 1f))
-        toolbar.addView(reload, LinearLayout.LayoutParams(dp(48), dp(48)))
+        toolbar.addView(reloadButton, LinearLayout.LayoutParams(dp(48), dp(48)))
+        toolbar.addView(about, LinearLayout.LayoutParams(dp(48), dp(48)))
         root.addView(toolbar)
 
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progress = 0
+            visibility = View.GONE
         }
         root.addView(progress, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(2)
@@ -110,21 +111,34 @@ class MainActivity : ComponentActivity() {
         webContainer.addView(webView, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
+        failurePanel = makeFailurePanel()
+        webContainer.addView(failurePanel, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
         root.addView(webContainer, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ))
-        setContentView(root)
+        val frame = FrameLayout(this)
+        frame.addView(root)
+        if (savedInstanceState == null) {
+            splash = Credits.panel(this, true).also {
+                frame.addView(it)
+                it.postDelayed(dismissCredit, 4000L)
+            }
+        }
+        setContentView(frame)
         configureWebView()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (customView != null) hideCustomView()
-                else if (webView.canGoBack()) webView.goBack()
+                else if (!rendererLost && webView.canGoBack()) webView.goBack()
                 else finish()
             }
         })
-        if (savedInstanceState == null) webView.loadUrl(startUrl)
-        else webView.restoreState(savedInstanceState)
+        if (savedInstanceState == null || webView.restoreState(savedInstanceState) == null) {
+            webView.loadUrl(startUrl)
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -132,7 +146,6 @@ class MainActivity : ComponentActivity() {
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
-            databaseEnabled = true
             mediaPlaybackRequiresUserGesture = false
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
@@ -143,48 +156,71 @@ class MainActivity : ComponentActivity() {
         }
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
-            setAcceptThirdPartyCookies(webView, true)
+            setAcceptThirdPartyCookies(webView, false)
         }
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                val uri = request.url
-                val host = uri.host?.lowercase() ?: return true
-                if (uri.scheme != "https") return true
-                if (host in allowedHosts || host.endsWith(".youtube.com")) return false
-                Toast.makeText(this@MainActivity, "YT Tune is limited to YouTube", Toast.LENGTH_SHORT).show()
+                if (UrlPolicy.page(request.url.toString())) return false
+                if (request.isForMainFrame) Toast.makeText(this@MainActivity, R.string.blocked, Toast.LENGTH_SHORT).show()
                 return true
             }
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
-                progress.visibility = View.VISIBLE
+                if (rendererLost || view !== webView) return
+                if (!UrlPolicy.page(url)) {
+                    view.stopLoading()
+                    showFailure(R.string.blocked)
+                    return
+                }
+                pageFailed = false
+                pageLoading = true
+                failurePanel.visibility = View.GONE
                 progress.progress = 0
+                updateProgressVisibility()
                 backButton.isEnabled = view.canGoBack()
             }
             override fun onPageFinished(view: WebView, url: String) {
-                progress.visibility = View.GONE
+                if (rendererLost || view !== webView) return
+                pageLoading = false
+                updateProgressVisibility()
                 backButton.isEnabled = view.canGoBack()
             }
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (request.isForMainFrame && !rendererLost && view === webView) {
+                    showFailure(R.string.network_failure)
+                }
+            }
             override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
-                (view.parent as? ViewGroup)?.removeView(view)
-                view.destroy()
-                Toast.makeText(this@MainActivity, "YouTube tab crashed. Restart YT Tune.", Toast.LENGTH_LONG).show()
+                if (view === webView && !rendererLost) {
+                    rendererLost = true
+                    customViewCallback = null
+                    hideCustomView()
+                    (view.parent as? ViewGroup)?.removeView(view)
+                    view.destroy()
+                    backButton.isEnabled = false
+                    reloadButton.isEnabled = false
+                    showFailure(R.string.renderer_failure)
+                }
                 return true
             }
         }
 
         webView.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView, newProgress: Int) {
+                if (rendererLost || view !== webView) return
                 progress.progress = newProgress
-                progress.visibility = if (newProgress >= 100) View.GONE else View.VISIBLE
+                updateProgressVisibility()
             }
             override fun onShowCustomView(view: View, callback: CustomViewCallback) {
-                if (customView != null) {
+                if (customView != null || pageFailed || rendererLost) {
                     callback.onCustomViewHidden()
                     return
                 }
                 customView = view
                 customViewCallback = callback
+                previousSystemUiVisibility = window.decorView.systemUiVisibility
                 toolbar.visibility = View.GONE
+                updateProgressVisibility()
                 webContainer.addView(view, FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
                 ))
@@ -196,9 +232,9 @@ class MainActivity : ComponentActivity() {
             override fun onHideCustomView() = hideCustomView()
         }
 
-        webView.setDownloadListener(DownloadListener { url, userAgent, disposition, mimeType, _ ->
-            handleDownload(url, userAgent, disposition, mimeType)
-        })
+        webView.setDownloadListener { url, _, disposition, mime, _ ->
+            if (!rendererLost && !isFinishing && !isDestroyed) handleDownload(url, disposition, mime)
+        }
 
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(
@@ -206,52 +242,124 @@ class MainActivity : ComponentActivity() {
                 setOf("https://youtube.com", "https://www.youtube.com", "https://m.youtube.com", "https://music.youtube.com")
             )
         } else {
-            Toast.makeText(this, "System WebView is too old for early script injection.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, R.string.unsupported, Toast.LENGTH_LONG).show()
         }
     }
 
-    private fun handleDownload(url: String, userAgent: String, disposition: String, mimeType: String) {
-        if (url.startsWith("blob:", true) || url.startsWith("data:", true)) {
-            Toast.makeText(this, "Blob downloads are not connected yet.", Toast.LENGTH_LONG).show()
+    private fun handleDownload(url: String?, disposition: String?, mime: String?) {
+        if (url == null || !UrlPolicy.media(url) || android.os.Build.VERSION.SDK_INT < 29) {
+            Toast.makeText(this, R.string.unavailable, Toast.LENGTH_LONG).show()
             return
         }
-        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return
-        if (uri.scheme != "https") return
-        val fileName = URLUtil.guessFileName(url, disposition, mimeType)
-        val request = DownloadManager.Request(uri).apply {
-            setMimeType(mimeType)
-            setTitle(fileName)
-            setDescription("Downloaded by YT Tune")
-            setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-            addRequestHeader("User-Agent", userAgent)
-            CookieManager.getInstance().getCookie(url)?.let { addRequestHeader("Cookie", it) }
-        }
-        runCatching {
-            (getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(request)
-            Toast.makeText(this, "Download started", Toast.LENGTH_SHORT).show()
-        }.onFailure {
-            Toast.makeText(this, "Could not start download: ${it.message}", Toast.LENGTH_LONG).show()
-        }
+        val name = UrlPolicy.filename(URLUtil.guessFileName(url, disposition, mime))
+        AlertDialog.Builder(this)
+            .setCustomTitle(Credits.banner(this))
+            .setMessage(getString(R.string.confirm_download, name))
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val result = runCatching {
+                    val request = DownloadManager.Request(Uri.parse(url))
+                        .setTitle(name)
+                        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                        .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+                    getSystemService(DownloadManager::class.java)!!.enqueue(request)
+                }
+                Toast.makeText(this, if (result.isSuccess) R.string.started else R.string.unavailable, Toast.LENGTH_LONG).show()
+            }.show()
     }
 
     private fun hideCustomView() {
         val view = customView ?: return
-        webContainer.removeView(view)
+        val callback = customViewCallback
         customView = null
-        customViewCallback?.onCustomViewHidden()
         customViewCallback = null
+        webContainer.removeView(view)
         toolbar.visibility = View.VISIBLE
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+        window.decorView.systemUiVisibility = previousSystemUiVisibility
+        updateProgressVisibility()
+        callback?.onCustomViewHidden()
+    }
+
+    private fun updateProgressVisibility() {
+        progress.visibility = if (pageLoading && !pageFailed && customView == null && progress.progress < 100) {
+            View.VISIBLE
+        } else View.GONE
+    }
+
+    private fun toolbarButton(icon: Int, label: Int, click: () -> Unit) = ImageButton(this).apply {
+        setImageResource(icon)
+        contentDescription = getString(label)
+        val background = android.util.TypedValue()
+        if (theme.resolveAttribute(android.R.attr.selectableItemBackground, background, true)) {
+            setBackgroundResource(background.resourceId)
+        }
+        setOnClickListener { click() }
+    }
+
+    private fun showAbout() {
+        AlertDialog.Builder(this)
+            .setCustomTitle(Credits.banner(this))
+            .setView(Credits.panel(this, false))
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+    }
+
+    private fun makeFailurePanel(): LinearLayout {
+        failureMessage = TextView(this).apply {
+            setTextAppearance(android.R.style.TextAppearance_Material_Title)
+            setTextColor(0xFFFFFFFF.toInt())
+            gravity = Gravity.CENTER
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val retry = Button(this).apply {
+            setText(R.string.retry)
+            setOnClickListener {
+                if (rendererLost) recreate()
+                else {
+                    pageFailed = false
+                    pageLoading = true
+                    failurePanel.visibility = View.GONE
+                    progress.progress = 0
+                    updateProgressVisibility()
+                    webView.reload()
+                }
+            }
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+            setBackgroundColor(0xFF202020.toInt())
+            isClickable = true
+            visibility = View.GONE
+            addView(failureMessage, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+            addView(retry, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) })
+        }
+    }
+
+    private fun showFailure(message: Int) {
+        pageFailed = true
+        pageLoading = false
+        hideCustomView()
+        updateProgressVisibility()
+        failureMessage.setText(message)
+        failurePanel.visibility = View.VISIBLE
+        failurePanel.bringToFront()
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
     override fun onSaveInstanceState(outState: Bundle) {
-        webView.saveState(outState)
+        if (!rendererLost) webView.saveState(outState)
         super.onSaveInstanceState(outState)
     }
     override fun onDestroy() {
-        if (this::webView.isInitialized) {
+        splash?.removeCallbacks(dismissCredit)
+        hideCustomView()
+        if (this::webView.isInitialized && !rendererLost) {
             (webView.parent as? ViewGroup)?.removeView(webView)
             webView.destroy()
         }
