@@ -109,3 +109,18 @@ The WebView displays remote, mutable web content. Treat all content and messages
 ## License
 
 The repository's own licensing and third-party components are documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the relevant license files. Do not assume the upstream bundle has the same license as the native Android code.
+
+## Android 0.2.0 debug build
+
+[Download the tested build archive from GitHub Actions](https://github.com/jcool-j/YT-Tune/actions/runs/49390448439/artifacts/16808567761) while retained by GitHub. Extract `app-debug.apk` before installing. The APK from commit `4addeef` has SHA-256 `8380c87f7b723b9035f072cd3c222fc36a06195d398e93c0f43d6468b78c5ede`. CI debug signing keys can differ between builds.
+
+### Media adapter checks
+
+Run from the repository root using Node.js 22 or newer. No npm install is needed.
+
+```sh
+node tools/tests/picture-in-picture.cjs
+node tools/tests/media-transfer.cjs
+```
+
+The checks simulate video selection, floating layout cleanup, frame isolation, playback commands, chunk acknowledgements and cancellation. For physical device checks see [the integration notes](INTEGRATION_NOTES.md).
