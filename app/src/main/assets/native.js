@@ -1,0 +1,103 @@
+(() => {
+  if (top !== self || !window.TunePort) return;
+  const port = window.TunePort;
+  const send = value => port.postMessage(value);
+  const player = () => [...document.querySelectorAll('video,audio')]
+    .filter(v => !v.closest('ytd-video-preview,ytm-video-preview,#video-preview'))
+    .sort((a,b) => Number(a.paused)-Number(b.paused) || b.clientWidth-a.clientWidth)[0];
+  let last, floating = false;
+  const reset = () => {
+    document.querySelectorAll('[data-tune-frame],[data-tune-player]').forEach(el => {
+      el.removeAttribute('data-tune-frame');
+      el.removeAttribute('data-tune-player');
+    });
+    document.getElementById('tune-pip-style')?.remove();
+  };
+  function fit(v) {
+    if (!floating || !v || v.hasAttribute('data-tune-player')) return;
+    reset();
+    const style = document.createElement('style');
+    style.id = 'tune-pip-style';
+    style.textContent = `
+      [data-tune-frame] {transform:none!important;contain:none!important;filter:none!important;
+        clip-path:none!important;overflow:visible!important;opacity:1!important;isolation:auto!important;
+        position:static!important;will-change:auto!important}
+      body *:not([data-tune-player]) {visibility:hidden!important}
+      video[data-tune-player] {position:fixed!important;inset:0!important;display:block!important;
+        width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;
+        object-fit:contain!important;transform:none!important;visibility:visible!important;
+        background:black!important;z-index:2147483647!important}`;
+    document.documentElement.append(style);
+    v.setAttribute('data-tune-player','');
+    for(let p=v.parentElement;p;p=p.parentElement) p.setAttribute('data-tune-frame','');
+  }
+  function report() {
+    const v = player();
+    if (v) fit(v);
+    const state = !v || v.ended ? 'end' : v.paused ? 'pause' : 'play';
+    const msg = ['media',state,v?.videoWidth || 0,v?.videoHeight || 0].join('|');
+    if (msg !== last) { last = msg; send(msg); }
+  }
+  for (const event of ['playing','pause','ended','emptied','resize','loadedmetadata'])
+    document.addEventListener(event, report, true);
+  window.tuneControl = command => {
+    const v = player();
+    if (command === 'play') v?.play().catch(report);
+    if (command === 'pause') v?.pause();
+    if (command === 'float') { floating = true; fit(v); }
+    if (command === 'restore') { floating = false; reset(); }
+    if (command === 'status') { last = null; report(); }
+  };
+  let waiting;
+  port.onmessage = e => {
+    const [id, reply] = e.data.split('|');
+    if (!waiting || waiting.id !== id) return;
+    const w = waiting;
+    waiting = null;
+    clearTimeout(w.timer);
+    if (reply === 'fail') w.reject(Error('Save cancelled or failed'));
+    else w.resolve(reply);
+  };
+  function request(id, payload) {
+    return new Promise((resolve,reject) => {
+      const timer = setTimeout(() => { waiting = null; reject(Error('Timeout')); }, 180000);
+      waiting = {id,resolve,reject,timer};
+      send(payload);
+    });
+  }
+  let busy = false;
+  window.tuneSave = async (blob,name,signal) => {
+    if (busy) throw Error('Another save is active');
+    busy = true;
+    const id = Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16).padStart(8,'0')).join('');
+    const cancel = () => send('cancel|'+id);
+    try {
+      if (signal?.aborted) throw Error('Cancelled');
+      signal?.addEventListener('abort',cancel);
+      const safe = String(name).replace(/[|\/\x00-\x1f]/g,'_').slice(-112);
+      const key = await request(id,['begin',id,blob.size,blob.type.split(';')[0],safe].join('|'));
+      if (!/^[a-f0-9]{32}$/.test(key)) throw Error('Missing authorization');
+      for(let offset=0;offset<blob.size;offset+=49152) {
+        if (signal?.aborted) throw Error('Cancelled');
+        const bytes = new Uint8Array(await blob.slice(offset,offset+49152).arrayBuffer());
+        let binary='';
+        for(let i=0;i<bytes.length;i+=4096) binary+=String.fromCharCode(...bytes.subarray(i,i+4096));
+        const reply = await request(id,['chunk',id,key,offset,btoa(binary)].join('|'));
+        if (reply !== (offset+bytes.length===blob.size?'done':'next')) throw Error('Invalid acknowledgement');
+      }
+    } catch(e) { cancel(); throw e; }
+    finally { signal?.removeEventListener('abort',cancel); busy=false; }
+  };
+  // Also support ordinary in-page media download anchors outside the upstream bundle.
+  document.addEventListener('click', async e => {
+    const a=e.target.closest?.('a[download]');
+    if (!a || !/^(blob:|data:)/.test(a.href)) return;
+    e.preventDefault();
+    try {
+      if (a.protocol==='blob:' && new URL(a.href).origin!==location.origin) throw Error();
+      if (a.protocol==='data:' && a.href.length>8388608) throw Error();
+      const blob=await (await fetch(a.href)).blob();
+      await window.tuneSave(blob,a.download||'YT-Tune');
+    } catch { send('failed'); }
+  },true);
+})();
