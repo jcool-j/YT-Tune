@@ -32,3 +32,13 @@ jobs:
           name: YT-Tune-debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+      - name: Build unsigned release and run release tests
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feature/yt-tune-credits-stability' || github.event_name == 'workflow_dispatch'
+        run: gradle --no-daemon testReleaseUnitTest assembleRelease
+      - name: Upload unsigned release for offline signing
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feature/yt-tune-credits-stability' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: YT-Tune-release-unsigned
+          path: app/build/outputs/apk/release/*-unsigned.apk
+          if-no-files-found: error
